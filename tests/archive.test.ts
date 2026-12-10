@@ -10,6 +10,7 @@ import { checksum, IndexError } from '../src/index/fields.js';
 import { packMarks } from '../src/index/marks.js';
 import { auditRun } from '../src/screening/audit.js';
 import { allInputs,marksFile,observations,order,preferred,room,spare,withBadSecond } from '../examples/catalog.js';
+import { mixedInputs,mixedOrder,mixedRoom,slowRoom } from '../examples/catalog.js';
 
 const config={order,room,minute:310};
 const evidence=()=>freezeOpening(allInputs(),config);
@@ -207,6 +208,48 @@ test('atomic publication leaves no partial books when destination fails',async()
     assert.deepEqual(await readFile(book),first);
     await safeWrite(book,Buffer.of(2));
     assert.deepEqual(await readFile(book),Buffer.of(2));
+  } finally {
+    await rm(parent,{recursive:true,force:true});
+  }
+});
+
+test('mixed-rate timeline, jump and junction commands work offline from written files',async()=>{
+  const parent=await mkdtemp(join(tmpdir(),'reel-mixed-'));
+  try {
+    const orderPath=join(parent,'order.json');
+    const roomPath=join(parent,'room.json');
+    const slowPath=join(parent,'slow.json');
+    const source=join(parent,'mixed.bin');
+    await writeFile(orderPath,JSON.stringify(mixedOrder));
+    await writeFile(roomPath,JSON.stringify(mixedRoom));
+    await writeFile(slowPath,JSON.stringify(slowRoom));
+    await writeFile(source,mixedInputs()[0]!);
+    const timeline=cli('timeline',orderPath);
+    assert.equal(timeline.status,0,timeline.stderr);
+    const body=JSON.parse(timeline.stdout);
+    assert.equal(body.mixed,true);
+    assert.deepEqual(body.changeovers,[
+      {frame:840,tick:21000000000,microseconds:35000000,outgoingRate:24,incomingRate:25},
+    ]);
+    const jump=cli('jump',orderPath,roomPath,'410','21000000000',source);
+    assert.equal(jump.status,0,jump.stderr);
+    const jumped=JSON.parse(jump.stdout);
+    assert.equal(jumped.jump.frame,840);
+    assert.equal(jumped.jump.rate,25);
+    assert.equal(jumped.jump.copy,'featurette-a');
+    assert.equal(jumped.room.mustPause,false);
+    const junction=cli('junction',orderPath,roomPath,'410','840',source);
+    assert.equal(junction.status,0,junction.stderr);
+    const cut=JSON.parse(junction.stdout).junction;
+    assert.equal(cut.outgoing.copy,'feature-b');
+    assert.equal(cut.incoming.copy,'featurette-a');
+    // A single-rate hall must pause the whole show even with a scannable spool.
+    const blocked=cli('jump',orderPath,slowPath,'410','21000000000',source);
+    assert.equal(blocked.status,0,blocked.stderr);
+    const verdict=JSON.parse(blocked.stdout);
+    assert.equal(verdict.room.mustPause,true);
+    assert.deepEqual(verdict.room.missing,[25]);
+    assert.equal(verdict.jump.located,false);
   } finally {
     await rm(parent,{recursive:true,force:true});
   }

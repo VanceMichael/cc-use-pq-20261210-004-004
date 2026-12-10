@@ -8,6 +8,8 @@ import { inspectionRange, inspectTransitions } from './screening/coverage.js';
 import { MAX_MARK_FILE, packMarks } from './index/marks.js';
 import { locateFrame,prepareScreening } from './screening/plan.js';
 import { briefOpening,checkRehearsal,compareRooms } from './screening/rehearsal.js';
+import { describeJunction, jumpToTick, roomRateVerdict, showTimeline } from './screening/showtime.js';
+import { MAX_TICK } from './screening/timeline.js';
 import { MAX_BOOK,freezeOpening,openBook } from './archive/session.js';
 import { fileBytes,jsonFile,safeWrite } from './archive/files.js';
 
@@ -25,11 +27,19 @@ const commands = [
   'range BOOK FIRST LAST SEEK_LIMIT',
   'changes BOOK CONTEXT_FRAMES',
   'load-list ORDER ROOM MINUTE SPOOL…',
+  'timeline ORDER',
+  'jump ORDER ROOM MINUTE TICK SPOOL…',
+  'junction ORDER ROOM MINUTE CUT_FRAME SPOOL…',
 ];
 
 function integer(raw: string | undefined, max: number, label: string): number {
   expect(raw && /^(0|[1-9][0-9]{0,9})$/.test(raw),'field','invalid ' + label);
   return asInteger(Number(raw),0,max,label);
+}
+
+function tick(raw: string | undefined): number {
+  expect(raw && /^(0|[1-9][0-9]{0,11})$/.test(raw),'field','invalid show tick');
+  return asInteger(Number(raw),0,MAX_TICK,'show tick');
 }
 
 function argument(args: string[], number: number, label: string): string {
@@ -94,7 +104,11 @@ export async function execute(command: string | undefined, args: string[]): Prom
     const book = openBook(await fileBytes(args[0]!,MAX_BOOK));
     return command === 'verify' ? book : locateFrame(book.opening,integer(args[1],MAX_FRAME-1,'frame'));
   }
-  expect(['plan','load-list','rehearsal','compare','freeze'].includes(command),'input','unknown command');
+  expect(['plan','load-list','rehearsal','compare','freeze','timeline','jump','junction'].includes(command),'input','unknown command');
+  if (command === 'timeline') {
+    count(args,1);
+    return showTimeline(screeningOf(await jsonFile(argument(args,0,'screening order'))));
+  }
   const order = screeningOf(await jsonFile(argument(args,0,'screening order')));
   const room = roomOf(await jsonFile(argument(args,1,'room profile')));
   if (command === 'compare') {
@@ -104,6 +118,16 @@ export async function execute(command: string | undefined, args: string[]): Prom
     return compareRooms(await spools(args.slice(5)),order,room,second,secondRoom,minute);
   }
   const minute = integer(args[2],0xffffffff,'opening minute');
+  if (command === 'jump') {
+    const at = tick(argument(args,3,'show tick'));
+    const plan = prepareScreening(await spools(args.slice(4)),order,room,minute);
+    return { jump: jumpToTick(plan,at), room: roomRateVerdict(order,room) };
+  }
+  if (command === 'junction') {
+    const cut = integer(argument(args,3,'cut frame'),MAX_FRAME-1,'cut frame');
+    const plan = prepareScreening(await spools(args.slice(4)),order,room,minute);
+    return { junction: describeJunction(plan,cut), room: roomRateVerdict(order,room) };
+  }
   if (command === 'plan' || command === 'load-list') {
     const plan = prepareScreening(await spools(args.slice(3)),order,room,minute);
     return command === 'plan' ? plan : briefOpening(plan);

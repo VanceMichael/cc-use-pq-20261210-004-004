@@ -51,3 +51,47 @@ export function observations(): Mark[] {
 }
 
 export const marksFile = (marks = observations()): Buffer => packMarks({venue:room.id,order:order.id,run:'test-run',marks});
+
+// ---------------------------------------------------------------------------
+// Mixed-rate charity screening: a 24fps short feature followed by 25fps reels.
+// Each window carries its own rate; the order-level rate stays 24 so legacy
+// uniform-rate arrangements remain readable.
+// ---------------------------------------------------------------------------
+export const mixedOrder: ScreeningOrder = {
+  id:'benefit',venue:'plaza-hall',edition:'charity-cut',format:'wide',rate:24,earliest:400,latest:459,
+  windows:[
+    {id:'short-feature',first:0,last:600,openSignal:31,rate:24},
+    {id:'feature-tail',first:600,last:840,openSignal:41,rate:24},
+    {id:'featurette',first:840,last:1090,openSignal:61,rate:25},
+  ],
+};
+export const mixedRoom: ProjectionRoom = {
+  id:'plaza-hall',depot:['east','west'],formats:['wide'],rates:[24,25],maxReelBytes:6000,
+  maxSeekFrames:300,mirrorAllowed:true,
+};
+export const featureReel: Reel = {
+  edition:mixedOrder.edition,copy:'feature-a',ordinal:1,kind:'projection',format:'wide',rate:24,
+  first:0,count:600,bytes:4800,
+  anchors:[{frame:0,offset:0,signal:31},{frame:300,offset:2400,signal:33}],
+};
+export const tailReel: Reel = {
+  edition:mixedOrder.edition,copy:'feature-b',ordinal:2,kind:'projection',format:'wide',rate:24,
+  first:600,count:240,bytes:1900,
+  anchors:[{frame:600,offset:0,signal:41},{frame:720,offset:950,signal:44}],
+};
+export const featuretteReel: Reel = {
+  edition:mixedOrder.edition,copy:'featurette-a',ordinal:3,kind:'projection',format:'wide',rate:25,
+  first:840,count:250,bytes:2000,
+  anchors:[{frame:840,offset:0,signal:61},{frame:965,offset:1000,signal:64}],
+};
+/** All three originals delivered on one physical spool. */
+export const mixedSpool = (): Buffer => spool('east','benefit-primary',featureReel,tailReel,featuretteReel);
+/** The same program split across two physical files; cumulative timing must not change. */
+export const splitFeatureSpool = (): Buffer => spool('east','benefit-split-a',featureReel,tailReel);
+export const splitFeaturetteSpool = (): Buffer => spool('west','benefit-split-b',featuretteReel);
+export const mixedInputs = (): Buffer[] => [mixedSpool()];
+export const splitInputs = (): Buffer[] => [splitFeatureSpool(),splitFeaturetteSpool()];
+/** A hall that can only run the 24fps material on its own, never the whole show. */
+export const slowRoom: ProjectionRoom = {
+  ...mixedRoom,rates:[24],
+};

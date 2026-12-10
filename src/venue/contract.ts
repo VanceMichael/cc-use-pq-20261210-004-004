@@ -6,6 +6,8 @@ export interface Window {
   first: number;
   last: number;
   openSignal: number;
+  /** Optional per-window rate. Absent windows inherit the order-level rate. */
+  rate?: Rate;
 }
 
 export interface ScreeningOrder {
@@ -40,14 +42,20 @@ function unique<T>(items: T[], label: string): T[] {
 }
 
 function windowOf(value: unknown): Window {
-  const raw = asObject(value, ['id','first','last','openSignal'], 'reel window');
+  expect(value && typeof value === 'object' && !Array.isArray(value), 'field', 'reel window must be an object');
+  const raw = value as Record<string, unknown>;
+  const allowed = ['id','first','last','openSignal','rate'];
+  expect(Object.keys(raw).every(key => allowed.includes(key)) &&
+    ['id','first','last','openSignal'].every(key => Object.hasOwn(raw, key)),
+    'field', 'unexpected fields in reel window');
   const first = asInteger(raw.first, 0, MAX_FRAME - 1, 'window beginning');
-  return {
+  const window = {
     id: asName(raw.id, 'window'),
     first,
     last: asInteger(raw.last, first + 1, MAX_FRAME, 'window end'),
     openSignal: asInteger(raw.openSignal, 0, 255, 'opening signal'),
   };
+  return raw.rate === undefined ? window : { ...window, rate: rateOf(raw.rate) };
 }
 
 function verifyCoverage(windows: Window[]): void {

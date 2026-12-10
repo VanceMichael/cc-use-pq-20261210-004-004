@@ -22,6 +22,22 @@ test('window and room descriptions reject missing, extra and duplicate fields',(
   assert.throws(()=>roomOf({...room,mirrorAllowed:2}),IndexError);
 });
 
+test('windows may declare their own rate while legacy windows keep inheriting the order rate',()=>{
+  const mixed=screeningOf({
+    ...order,windows:[
+      {...order.windows[0],rate:24},
+      {...order.windows[1],rate:25},
+    ],
+  });
+  assert.equal(mixed.windows[0]!.rate,24);
+  assert.equal(mixed.windows[1]!.rate,25);
+  // An unknown rate and an unexpected field are both rejected.
+  assert.throws(()=>screeningOf({...order,windows:[{...order.windows[0],rate:48},order.windows[1]!]}),IndexError);
+  assert.throws(()=>screeningOf({...order,windows:[{...order.windows[0],extra:1},order.windows[1]!]}),IndexError);
+  // Legacy windows without a rate field parse to the exact same object.
+  assert.deepEqual(screeningOf(order).windows,order.windows);
+});
+
 test('same-number intake and repeated content do not depend on arrival order',()=>{
   const base=preferred();
   const backup=spare();

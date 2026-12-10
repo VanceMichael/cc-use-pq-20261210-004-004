@@ -1,5 +1,6 @@
 import { asInteger, expect, MAX_FRAME } from '../index/fields.js';
 import { locateFrame, type ScreeningPlan } from './plan.js';
+import { junctionAtFrame } from './timeline.js';
 
 interface CoverageSlice {
   window: string;
@@ -66,11 +67,21 @@ export function inspectTransitions(plan: ScreeningPlan, context: number) {
     const left=locateFrame(plan,cut-1);
     const right=locateFrame(plan,cut);
     expect(left.located && right.located,'policy','opening has no verified transition');
+    const junction=junctionAtFrame(plan.timeline,cut);
     const samples=covered(plan,Math.max(previous.first,cut-context),Math.min(following.last,cut+context));
     changes.push({
       at:cut,
+      tick:junction.tick,
+      microseconds:junction.microseconds,
       outgoing:previous.window,
       incoming:following.window,
+      outgoingRate:junction.outgoing.rate,
+      incomingRate:junction.incoming.rate,
+      rateChanged:junction.rateChanged,
+      outgoingCopy:left.copy,
+      incomingCopy:right.copy,
+      outgoingSource:left.source,
+      incomingSource:right.source,
       lastLocator:left.anchor,
       lastSeek:left.skip,
       nextSignal:right.signal,
@@ -79,5 +90,6 @@ export function inspectTransitions(plan: ScreeningPlan, context: number) {
       samples,
     });
   }
-  return {available:true,changes} as const;
+  return {available:true,changes,mixed:plan.timeline.mixed,rates:plan.timeline.rates,
+    durationTicks:plan.timeline.durationTicks,durationMicroseconds:plan.timeline.durationMicroseconds} as const;
 }

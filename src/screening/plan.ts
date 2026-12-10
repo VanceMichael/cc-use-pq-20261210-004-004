@@ -2,6 +2,7 @@ import { asInteger,compare,digest, jsonBytes } from '../index/fields.js';
 import { hasSameReelContent, type Anchor, type Reel } from '../index/reel.js';
 import { roomOf,screeningOf,type ProjectionRoom,type ScreeningOrder,type Window } from '../venue/contract.js';
 import { intakeSpools,type Received,type Source } from './intake.js';
+import { buildTimeline, windowRate } from './timeline.js';
 
 export interface LocatedReel {
   window: string;
@@ -9,6 +10,7 @@ export interface LocatedReel {
   copy: string;
   kind: Reel['kind'];
   source: Source;
+  rate: Reel['rate'];
   first: number;
   last: number;
   maximumSeek: number;
@@ -49,7 +51,7 @@ function conditions(hit: Received, order: ScreeningOrder, room: ProjectionRoom, 
   if (reel.edition !== order.edition) {
     reasons.push('wrong-edition');
   }
-  if (reel.format !== order.format || reel.rate !== order.rate) {
+  if (reel.format !== order.format || reel.rate !== windowRate(order, window)) {
     reasons.push('incompatible-picture');
   }
   if (reel.kind === 'mirror' && !room.mirrorAllowed) {
@@ -70,7 +72,7 @@ function conditions(hit: Received, order: ScreeningOrder, room: ProjectionRoom, 
   return reasons;
 }
 
-function choice(hit: Received, window: Window): LocatedReel {
+function choice(hit: Received, window: Window, order: ScreeningOrder): LocatedReel {
   const { reel,source } = hit;
   return {
     window: window.id,
@@ -78,6 +80,7 @@ function choice(hit: Received, window: Window): LocatedReel {
     copy: reel.copy,
     kind: reel.kind,
     source,
+    rate: windowRate(order, window),
     first: window.first,
     last: window.last,
     maximumSeek: maximumSeek(reel),
@@ -121,7 +124,7 @@ function decision(
     }
     return { window: window.id, ordinal, status: 'conflict', chosen: null, declined };
   }
-  return { window: window.id, ordinal, status: 'ready', chosen: choice(preferred, window), declined };
+  return { window: window.id, ordinal, status: 'ready', chosen: choice(preferred, window, order), declined };
 }
 
 function venueConstraints(order: ScreeningOrder, room: ProjectionRoom, minute: number): string[] {
@@ -129,7 +132,8 @@ function venueConstraints(order: ScreeningOrder, room: ProjectionRoom, minute: n
   if (order.venue !== room.id) {
     result.push('wrong-venue');
   }
-  if (!room.formats.includes(order.format) || !room.rates.includes(order.rate)) {
+  const requiredRates = [...new Set(order.windows.map(window => windowRate(order, window)))];
+  if (!room.formats.includes(order.format) || requiredRates.some(rate => !room.rates.includes(rate))) {
     result.push('room-incompatible');
   }
   if (minute < order.earliest || minute > order.latest) {
@@ -163,7 +167,9 @@ export function prepareScreening(
   const possible = constraints.length === 0 && reels.every(reel => reel.status === 'ready');
   const flags = { approved: possible, order: order.id, venue: room.id, minute,
     edition: order.edition, constraints, issues, spoolIds, duplicates, reels };
-  return { ...flags, id: digest(jsonBytes({ order,room,report:flags })) };
+  // The timeline is derived deterministically from the validated order, so it is
+  // attached outside the digest: legacy uniform-rate orders keep the same id.
+  return { ...flags, id: digest(jsonBytes({ order,room,report:flags })), timeline: buildTimeline(order) };
 }
 
 export type ScreeningPlan = ReturnType<typeof prepareScreening>;
@@ -189,7 +195,7 @@ export function locateFrame(plan: ScreeningPlan, frame: number) {
   }
   const anchor = reel.anchors[low]!;
   return {
-    located: true, window: reel.window, copy: reel.copy, source: reel.source,
+    located: true, window: reel.window, copy: reel.copy, source: reel.source, rate: reel.rate,
     anchor: anchor.frame, skip: frame - anchor.frame, address: anchor.offset, signal: anchor.signal,
   } as const;
 }
